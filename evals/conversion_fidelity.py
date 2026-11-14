@@ -34,6 +34,8 @@ def _add_project_to_path() -> Path:
 
 PROJECT_ROOT = _add_project_to_path()
 
+from evals.prediction_bundle import load_bundle
+
 
 # ---------------------------------------------------------------------------
 # Core Parity Metrics
@@ -49,6 +51,7 @@ def compute_parity_metrics(
     top_k: int = 5,
     valid_mask: torch.Tensor | np.ndarray | None = None,
     lengths: torch.Tensor | np.ndarray | None = None,
+    sample_ids: list[str] | np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Compute parity metrics comparing candidate (PyTorch) vs reference (TF) logits.
 
@@ -125,6 +128,22 @@ def compute_parity_metrics(
     mean_abs_diff = float(abs_diff.mean().item())
     rms_diff = float(torch.sqrt(torch.mean(abs_diff**2)).item())
 
+    max_log_softmax_diff = float((F.log_softmax(cand_flat, -1) -
+                                  F.log_softmax(ref_flat, -1)).abs().max().item())
+    divergence = None
+    differing = (cand_argmax != ref_argmax).nonzero()
+    if differing.numel():
+        index = int(differing[0, 0])
+        coordinate = position_mask.nonzero()[index].tolist()
+        row = coordinate[0]
+        divergence = {
+            "sample_id": str(sample_ids[row]) if sample_ids is not None else None,
+            "sample_index": row,
+            "token_position": coordinate[-1] + 1 if len(coordinate) > 1 else None,
+            "candidate_prediction": int(cand_argmax[index]),
+            "reference_prediction": int(ref_argmax[index]),
+        }
+
     # 6. Pass / Fail evaluation
     passed = bool(global_cosine >= min_cosine and argmax_agreement >= min_agreement)
 
@@ -133,6 +152,7 @@ def compute_parity_metrics(
         "num_positions_evaluated": num_positions,
         "vocab_size": vocab_size,
         "masked_positions": int(position_mask.numel() - position_mask.sum()),
+        "first_argmax_divergence": divergence,
         "metrics": {
             "global_cosine_similarity": round(global_cosine, 6),
             "mean_position_cosine": round(mean_pos_cosine, 6),
@@ -140,6 +160,7 @@ def compute_parity_metrics(
             "argmax_agreement": round(argmax_agreement, 6),
             f"top_{k_actual}_agreement": round(topk_agreement, 6),
             "max_absolute_difference": round(max_abs_diff, 6),
+            "max_log_softmax_difference": round(max_log_softmax_diff, 6),
             "mean_absolute_difference": round(mean_abs_diff, 6),
             "rms_difference": round(rms_diff, 6),
         },
@@ -204,6 +225,35 @@ def evaluate_logits_files(
     candidate, reference = _load_array(candidate_path), _load_array(reference_path)
     if valid_mask_path is not None and lengths_path is not None:
         raise ValueError("Provide --valid-mask or --lengths, not both")
+    structured = []
+    for path in (candidate_path, reference_path):
+        if path.suffix == ".npz":
+            with np.load(path, allow_pickle=False) as data:
+                structured.append("metadata" in data or "sample_ids" in data or "encoder_tokens" in data)
+        else:
+            structured.append(False)
+    verified = all(structured)
+    identity = {}
+    sample_ids = None
+    if any(structured):
+        if not verified:
+            raise ValueError("Both files must contain versioned prediction identities")
+        cand_arrays, cand_meta = load_bundle(candidate_path, predictions=True)
+        ref_arrays, ref_meta = load_bundle(reference_path, predictions=True)
+        for key in ("sample_ids", "encoder_tokens", "lengths", "valid_mask", "codebook_centers"):
+            if not np.array_equal(cand_arrays[key], ref_arrays[key]):
+                raise ValueError("Candidate/reference {} differ".format(key))
+        for key in ("token_layout", "inference", "inputs_sha256", "fixture"):
+            if cand_meta[key] != ref_meta[key]:
+                raise ValueError("Candidate/reference {} differ".format(key))
+        if cand_meta["dictionary"]["sha256"] != ref_meta["dictionary"]["sha256"]:
+            raise ValueError("Candidate/reference dictionaries differ")
+        if valid_mask_path is not None or lengths_path is not None:
+            raise ValueError("Versioned exports cannot override their scoring masks")
+        sample_ids = cand_arrays["sample_ids"]
+        identity = {"candidate_identity": cand_meta, "reference_identity": ref_meta,
+                    "inputs_sha256": cand_meta["inputs_sha256"],
+                    "fixture": cand_meta["fixture"]}
     mask = None
     validity_source = "all positions; exports must be unpadded"
     if valid_mask_path is not None:
@@ -240,6 +290,7 @@ def evaluate_logits_files(
         min_cosine=min_cosine,
         min_agreement=min_agreement,
         valid_mask=mask,
+        sample_ids=sample_ids,
     )
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -248,6 +299,12 @@ def evaluate_logits_files(
         "candidate_sha256": _file_hash(candidate_path),
         "reference_sha256": _file_hash(reference_path),
         "validity_source": validity_source,
+        "identity_verified": verified,
+        "evidence_kind": ("conversion_parity" if verified and
+                          identity["reference_identity"]["framework"] == "tensorflow" and
+                          identity["candidate_identity"]["framework"] == "pytorch" else
+                          "extension_regression" if verified else "unverified_diagnostic"),
+        **identity,
         **results,
     }
     if mask is not None:
