@@ -188,3 +188,17 @@ per-sample quantization/reconstruction correlations, complexity-colored embeddin
 visualizations, and a consolidated interpretation with Week 3 recommendations.
 The exported IDs/embeddings support that work. None of these empirical findings are
 claimed by CPU regression tests, and they must not be inferred from synthetic runs.
+
+## Released checkpoint pooling
+
+`model.architecture.tf_checkpoint_compatibility` defaults to false. Only the
+PyTorch prediction exporter exposes `--tf-checkpoint-compatibility`. This mode
+includes padding in the pooling softmax, matching the original
+[SelfAttnV1 lines 70–73](https://github.com/leosampaio/sketchformer/blob/685379abb7cad067685e33fefc64b4d3493bf0fe/builders/layers/transformer.py#L70-L73).
+It affects forward and cached/uncached generation and preserves weight shapes.
+Training and extension presets keep their current pooling behavior.
+
+A verified comparison with the TensorFlow reference in compatibility mode tests
+conversion under that mode. It does not establish long-sequence behavior.
+`tts-check-sketchformer-parity` and `parity_metrics` remain available for native
+extension regressions; their native-versus-native results are not conversion evidence.

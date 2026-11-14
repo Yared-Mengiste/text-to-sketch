@@ -129,7 +129,7 @@ class SketchformerModel(nn.Module):
             )
 
         encoded = self.encode(strokes, attention_mask=attention_mask)
-        embedding = self.pool(encoded, valid_mask=valid_mask)
+        embedding = self._pool_encoded(encoded, valid_mask)
         decoder_targets = targets
         decoder_valid_mask = valid_mask
         loss_targets = None
@@ -178,6 +178,13 @@ class SketchformerModel(nn.Module):
             loss_targets=loss_targets,
             loss_valid_mask=loss_valid_mask,
         )
+
+    def _pool_encoded(self, encoded, valid_mask):
+        # Released SelfAttnV1 includes padded encoder positions in its softmax:
+        # https://github.com/leosampaio/sketchformer/blob/
+        # 685379abb7cad067685e33fefc64b4d3493bf0fe/builders/layers/transformer.py#L70-L73
+        pool_mask = None if self.config.tf_checkpoint_compatibility else valid_mask
+        return self.pool(encoded, valid_mask=pool_mask)
 
     def encode(
         self,
@@ -259,7 +266,7 @@ class SketchformerModel(nn.Module):
             valid_mask = tokens != self.config.token_dictionary.pad_token_id
 
         encoded = self.encode(tokens, attention_mask=attention_mask)
-        embedding = self.pool(encoded, valid_mask=valid_mask)
+        embedding = self._pool_encoded(encoded, valid_mask)
         input_length = int(valid_mask.sum(dim=1).max().item())
         generation_length = int(max_length or input_length)
         generation_length = min(generation_length, self.config.max_seq_len)

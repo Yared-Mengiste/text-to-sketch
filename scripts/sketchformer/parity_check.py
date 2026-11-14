@@ -173,6 +173,8 @@ def main() -> int:
     report = {
         "checkpoint": str(checkpoint_path),
         "reference": reference_kind,
+        "evidence_kind": "extension_regression" if reference_kind == "native_exact_200" else "unverified_diagnostic",
+        "identity_verified": False,
         "sequence_length": args.sequence_length,
         "samples": int(tokens.shape[0]),
         "logit_cosine_similarity": cosine,

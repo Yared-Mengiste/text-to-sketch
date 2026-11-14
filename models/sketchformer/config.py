@@ -154,6 +154,7 @@ class SketchformerConfig:
     use_final_norm: bool = True
     layer_norm_eps: float = 1e-5
     gradient_checkpointing: bool = True
+    tf_checkpoint_compatibility: bool = False
     pooling_mode: str = "projected"
     pool_hidden_dim: int = 256
     latent_expander_mode: str = "projected_position"
@@ -209,6 +210,7 @@ class SketchformerConfig:
             gradient_checkpointing=bool(
                 _get(architecture, "gradient_checkpointing", True)
             ),
+            tf_checkpoint_compatibility=bool(_get(architecture, "tf_checkpoint_compatibility", False)),
             pooling_mode=str(_get(architecture, "pooling_mode", "projected")),
             pool_hidden_dim=int(
                 _get(architecture, "pool_hidden_dim", _get(architecture, "latent_dim", 256))

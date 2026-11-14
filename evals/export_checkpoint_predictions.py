@@ -60,7 +60,7 @@ def export_predictions(inputs, dictionary, checkpoint, output, config, device="c
     metadata = copy.deepcopy(metadata)
     metadata.update(framework="pytorch", checkpoint_sha256=file_hash(checkpoint),
                     configuration=config["model"], configuration_sha256=json_hash(config["model"]),
-                    compatibility={"tf_checkpoint_compatibility": False}, inference=INFERENCE,
+                    compatibility={"tf_checkpoint_compatibility": model.config.tf_checkpoint_compatibility}, inference=INFERENCE,
                     source_revision=source_revision(ROOT), inputs_sha256=file_hash(inputs))
     metadata["dictionary"] = identity
     save_bundle(output, arrays, metadata, predictions=True)
@@ -74,10 +74,13 @@ def main():
     parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
     parser.add_argument("--config", default="configs/train.yaml")
     parser.add_argument("--output", required=True)
+    parser.add_argument("--tf-checkpoint-compatibility", action="store_true",
+                        help="Pool over padding as the original released checkpoint does")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--batch-size", type=int, default=8)
     args = parser.parse_args()
     config = compose_training_config(args.config, experiment="anime_tok_dict_long")
+    config["model"]["architecture"]["tf_checkpoint_compatibility"] = args.tf_checkpoint_compatibility
     export_predictions(args.inputs, args.dictionary, args.checkpoint, args.output,
                        config, args.device, args.batch_size)
     return 0
