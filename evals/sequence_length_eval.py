@@ -201,6 +201,9 @@ def evaluate_lengths(dataset_root, dictionary, checkpoint, config, output_dir, *
         else:
             groups[name].append((sample_id, tokens, path))
     device = resolve_device(device)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.set_float32_matmul_precision("highest")
     torch.manual_seed(seed)
     np.random.seed(seed)
     model = load_export_model(checkpoint, config, device)
@@ -234,10 +237,11 @@ def evaluate_lengths(dataset_root, dictionary, checkpoint, config, output_dir, *
             save_reconstruction_pair(example, output_dir / filename,
                                      title=f"{example.sample_id} | range {name}")
             reviews.append(dict(sample_id=str(example.sample_id), length_range=name, image=filename,
+                                image_link='=HYPERLINK("{}","target / generated")'.format(filename),
                                 completion_judgment="pending", detail_judgment="pending", notes=""))
     review_path = output_dir / "visual_review.csv"
     with review_path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["sample_id", "length_range", "image",
+        writer = csv.DictWriter(stream, fieldnames=["sample_id", "length_range", "image", "image_link",
             "completion_judgment", "detail_judgment", "notes"])
         writer.writeheader()
         writer.writerows(reviews)

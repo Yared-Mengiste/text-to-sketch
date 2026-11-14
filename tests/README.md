@@ -41,3 +41,9 @@ python -B evals/parallel_preprocessing_eval.py
 ```
 
 The `-B` flag avoids writing `__pycache__` files into the repository.
+
+Checkpoint validation tests include versioned identities, CPU exporters, optional
+released pooling, and the five sequence-length ranges. All fixture and simulated
+provenance results are tests, not conversion evidence. TensorFlow integration is
+skipped when its runtime is unavailable. Real runs follow
+[the checkpoint validation hand-off](../evals/CHECKPOINT_VALIDATION.md).

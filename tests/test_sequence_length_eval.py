@@ -139,3 +139,48 @@ class LengthEvaluationTest(unittest.TestCase):
                              file_hash(self.root / "two" / row["image"]))
         self.assertEqual((self.root / "one/visual_review.csv").read_bytes(),
                          (self.root / "two/visual_review.csv").read_bytes())
+
+    def test_all_ranges_use_their_upper_bound_and_different_dataset_is_allowed(self):
+        lengths = [200, 201, 513, 1025, 2049]
+        sequences = [[4] + [1] * (length - 2) + [5] for length in lengths]
+        write_dataset(self.root, [[4, 1, 5]])
+        parity_path, inputs, _ = simulated_gate_files(self.root, self.dictionary, self.checkpoint)
+        other_data = self.root / "other-data"
+        other_data.mkdir()
+        write_dataset(other_data, sequences)
+        calls = []
+        def generate(model, batch, max_length=None, use_cache=True):
+            calls.append((batch["tokens"].shape[1], max_length))
+            return GenerationOutput(batch["tokens"], batch["lengths"], torch.zeros(len(batch["lengths"]), 8))
+        with patch("models.sketchformer.model.SketchformerModel.generate", generate):
+            result = evaluate_lengths(other_data, self.dictionary, self.checkpoint, self.config,
+                self.root / "all", parity_report=parity_path, parity_inputs=inputs, images_per_range=0)
+        self.assertEqual(calls, [(high, high) for _, high in LENGTH_RANGES])
+        for summary in result["ranges"].values():
+            self.assertEqual(summary["count"], 1)
+            self.assertEqual(summary["completion"], 1)
+            self.assertEqual(summary["token_accuracy"], 1)
+            self.assertEqual(summary["geometry_f1_2px_median"], 1)
+        self.assertIsNone(result["drop_detection"]["first_drop_range"])
+        self.assertEqual(result["parity_gate"]["status"], "verified")
+        self.assertEqual(result["final_extension_decision"], "pending")
+
+    def test_empty_dataset_and_artifact_tampering(self):
+        write_dataset(self.root, [[4, 1, 5]])
+        path, inputs, report = simulated_gate_files(self.root, self.dictionary, self.checkpoint)
+        _, _, identity = load_dictionary(self.dictionary)
+        changed = copy.deepcopy(report)
+        changed["thresholds"]["min_cosine"] = 0.9
+        path.write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "thresholds"):
+            validate_parity_gate(path, inputs, self.checkpoint, identity)
+        path.write_text(json.dumps(report))
+        with (self.root / "candidate.npz").open("ab") as stream:
+            stream.write(b"tampered")
+        with self.assertRaisesRegex(ValueError, "artifact hash mismatch"):
+            validate_parity_gate(path, inputs, self.checkpoint, identity)
+        write_dataset(self.root, [])
+        result = evaluate_lengths(self.root, self.dictionary, self.checkpoint, self.config,
+                                  self.root / "empty", diagnostic=True, images_per_range=0)
+        self.assertEqual(result["evaluated_count"], 0)
+        self.assertTrue(all(r["status"] == "unavailable" for r in result["ranges"].values()))

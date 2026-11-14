@@ -78,6 +78,8 @@ def original_inference_model(checkout, config, vocab_size, tf):
     required = ("num_layers", "d_model", "num_heads", "dff", "dropout_rate", "lowerdim",
                 "attn_version", "do_reconstruction", "do_classification", "blind_decoder_mask",
                 "class_buffer_layers", "class_dropout", "max_seq_len", "use_continuous_data")
+    if config.get("do_classification"):
+        required += ("n_classes",)
     if any(k not in config for k in required):
         raise ValueError("Checkpoint configuration missing required fields")
     if (config["max_seq_len"] != 200 or config["use_continuous_data"] or
@@ -160,7 +162,8 @@ def export_predictions(inputs, dictionary, checkpoint, configuration, checkout, 
     metadata.update(framework="tensorflow", checkpoint_sha256=checkpoint_hash,
                     configuration=config, configuration_sha256=json_hash(config),
                     compatibility={"tf_checkpoint_compatibility": True}, inference=INFERENCE,
-                    source_revision=source_revision(checkout), inputs_sha256=file_hash(inputs))
+                    source_revision=source_revision(checkout), original_checkout_revision=source_revision(checkout),
+                    inputs_sha256=file_hash(inputs))
     metadata["dictionary"] = identity
     save_bundle(output, arrays, metadata, predictions=True)
     return arrays, metadata

@@ -306,9 +306,15 @@ tts-convert-sketchformer-checkpoint \
 Expected conversion output includes `missing_target_keys=0` and
 `initialized_long_sequence_keys=2`. The two initialized tensors are the
 zero-valued long-position residual; the original 200-position expander remains
-checkpoint exact.
+retains its released parameter values and shapes. Cross-framework prediction
+parity still requires the real TensorFlow reference.
 
-Run the server gates and curriculum training:
+Use [the real checkpoint validation workflow](evals/CHECKPOINT_VALIDATION.md)
+before evaluating extension readiness. It saves shared short inputs, exports both
+frameworks, checks conversion parity, and evaluates the five length ranges.
+The native parity command below is an extension regression test.
+
+Run the native regression checks and curriculum training dry run:
 
 ```bash
 tts-train-sketchformer \

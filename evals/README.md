@@ -147,6 +147,10 @@ model and the converted PyTorch model. Generate both with identical inputs, samp
 order, token IDs, masks, decoding convention, and inference mode. The actual
 checkpoint converter is `scripts/sketchformer/convert_checkpoint.py`.
 
+The raw-array workflow below is an **unverified diagnostic**, including through
+`failure_analysis.py conversion` and `all`. For verified real checkpoint exports
+and length evaluation, use [the checkpoint validation hand-off](CHECKPOINT_VALIDATION.md).
+
 For padded sequence logits, export each `.npz` with `logits` shaped `(B,T,V)` and a
 boolean `valid_mask` shaped `(B,T)`, or integer `lengths` shaped `(B,)`. Include only
 positions that both implementations are meant to predict; exclude padding and any

@@ -129,3 +129,29 @@ class CheckpointExporterTest(unittest.TestCase):
     def test_tensorflow_runtime_available(self):
         import tensorflow as tf
         self.assertTrue(hasattr(tf.train.Checkpoint, "restore"))
+
+    def test_original_release_archive_prefers_valid_and_never_truncates(self):
+        source = self.root / "original.npz"
+        valid = np.empty(1, dtype=object)
+        valid[0] = np.array([[1., 0., 0.], [0., 1., 1.]], dtype=np.float32)
+        np.savez(source, valid=valid, test=np.array([[4, 2, 5]]), train=np.array([[4, 1, 5]]))
+        arrays, meta = prepare_inputs(source, self.dictionary, self.root / "inputs.npz", samples=2, fixture=True)
+        self.assertIn(":valid:", arrays["sample_ids"][0])
+        self.assertIn(":test:", arrays["sample_ids"][1])
+        self.assertEqual(arrays["encoder_tokens"][0, :5].tolist(), [4, 1, 2, 3, 5])
+        self.assertEqual(meta["selection"]["shortfall"], 0)
+
+    def test_storage_padding_and_pickle_file_identity(self):
+        import pickle
+        from evals.checkpoint_inputs import load_dictionary
+        write_dataset(self.root, [[4, 1, 5, 0, 0]])
+        arrays, _ = prepare_inputs(self.root, self.dictionary, self.root / "inputs.npz", fixture=True)
+        self.assertEqual(arrays["lengths"].tolist(), [3])
+        centers = np.array([[1., 0.], [0., 1.]], dtype=np.float64)
+        identities = []
+        for protocol in (2, 4):
+            path = self.root / ('dictionary%d.pkl' % protocol)
+            path.write_bytes(pickle.dumps(centers, protocol=protocol))
+            identities.append(load_dictionary(path)[2])
+        self.assertEqual(identities[0]["sha256"], identities[1]["sha256"])
+        self.assertNotEqual(identities[0]["original_file_sha256"], identities[1]["original_file_sha256"])

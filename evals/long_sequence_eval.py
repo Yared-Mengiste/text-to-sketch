@@ -110,6 +110,8 @@ def main() -> int:
 
     report = {
         "eval": "long_sequence",
+        "evidence_kind": "fixture_test",
+        "fixture": True,
         "status": "pass",
         "max_seq_len": 4096,
         "centerline_strokes": len(strokes),

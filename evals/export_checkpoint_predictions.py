@@ -26,7 +26,8 @@ def load_export_model(checkpoint, config, device):
     return model.to(device=device, dtype=torch.float32).eval()
 
 
-def export_predictions(inputs, dictionary, checkpoint, output, config, device="cpu", batch_size=8):
+def export_predictions(inputs, dictionary, checkpoint, output, config, device="cpu", batch_size=8,
+                       original_checkout="sketchformer"):
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     arrays, metadata = load_bundle(inputs)
@@ -41,7 +42,20 @@ def export_predictions(inputs, dictionary, checkpoint, output, config, device="c
     if (config["model"]["input"]["max_seq_len"] != 4096 or
             config["model"]["architecture"].get("latent_expander_base_length") != 200):
         raise ValueError("Export requires the anime_tok_dict_long 4096-init model with base length 200")
+    original_revision = (source_revision(original_checkout) if Path(original_checkout).exists()
+                         else "fixture-unavailable" if metadata["fixture"] else None)
+    if original_revision is None:
+        raise ValueError("Original checkout required to record released source revision")
+    if (not config["model"]["decoder"].get("autoregressive") or
+            not config["model"]["decoder"].get("blind_decoder_mask") or
+            config["model"]["architecture"].get("pooling_mode") != "tf_self_attn_v1" or
+            config["model"]["architecture"].get("latent_expander_mode") != "tf_dense"):
+        raise ValueError("Export configuration differs from recorded released inference conventions")
     device = resolve_device(device)
+    # Disable reduced-precision float32 matmul even in an inherited CUDA session.
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    torch.set_float32_matmul_precision("highest")
     model = load_export_model(checkpoint, config, device)
     logits = []
     with torch.no_grad():
@@ -61,7 +75,8 @@ def export_predictions(inputs, dictionary, checkpoint, output, config, device="c
     metadata.update(framework="pytorch", checkpoint_sha256=file_hash(checkpoint),
                     configuration=config["model"], configuration_sha256=json_hash(config["model"]),
                     compatibility={"tf_checkpoint_compatibility": model.config.tf_checkpoint_compatibility}, inference=INFERENCE,
-                    source_revision=source_revision(ROOT), inputs_sha256=file_hash(inputs))
+                    source_revision=source_revision(ROOT), original_checkout_revision=original_revision,
+                    inputs_sha256=file_hash(inputs))
     metadata["dictionary"] = identity
     save_bundle(output, arrays, metadata, predictions=True)
     return arrays, metadata
@@ -72,6 +87,7 @@ def main():
     parser.add_argument("--inputs", required=True)
     parser.add_argument("--dictionary", required=True)
     parser.add_argument("--checkpoint", default=DEFAULT_CHECKPOINT)
+    parser.add_argument("--original-checkout", default="sketchformer")
     parser.add_argument("--config", default="configs/train.yaml")
     parser.add_argument("--output", required=True)
     parser.add_argument("--tf-checkpoint-compatibility", action="store_true",
@@ -82,7 +98,7 @@ def main():
     config = compose_training_config(args.config, experiment="anime_tok_dict_long")
     config["model"]["architecture"]["tf_checkpoint_compatibility"] = args.tf_checkpoint_compatibility
     export_predictions(args.inputs, args.dictionary, args.checkpoint, args.output,
-                       config, args.device, args.batch_size)
+                       config, args.device, args.batch_size, args.original_checkout)
     return 0
 
 

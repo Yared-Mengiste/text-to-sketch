@@ -122,6 +122,13 @@ def validate_predictions(arrays, metadata):
     if (set(metadata["compatibility"]) != {"tf_checkpoint_compatibility"}
             or type(metadata["compatibility"]["tf_checkpoint_compatibility"]) is not bool):
         raise ValueError("Missing compatibility settings")
+    compatibility = metadata["compatibility"]["tf_checkpoint_compatibility"]
+    if metadata["framework"] == "tensorflow" and not compatibility:
+        raise ValueError("Original TensorFlow checkpoint uses padding-inclusive pooling")
+    if metadata["framework"] == "pytorch":
+        configured = metadata["configuration"].get("architecture", {}).get("tf_checkpoint_compatibility", False)
+        if compatibility != configured:
+            raise ValueError("Exported compatibility flag differs from model configuration")
     if "logits" not in arrays or "predictions" not in arrays:
         raise ValueError("Missing logits or argmax predictions")
     logits = arrays["logits"]

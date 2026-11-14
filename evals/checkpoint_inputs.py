@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import pickle
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,11 @@ def load_dictionary(path):
         centers = np.load(str(path), allow_pickle=False)
     else:
         # Released sklearn KMeans pickle; load only trusted dictionary files.
+        try:
+            import sklearn.cluster._kmeans as kmeans_module
+            sys.modules.setdefault("sklearn.cluster.k_means_", kmeans_module)
+        except ImportError:
+            pass  # Legacy sklearn already provides the original module path.
         with path.open("rb") as stream:
             value = pickle.load(stream, encoding="latin1")
         centers = value.cluster_centers_ if hasattr(value, "cluster_centers_") else value
@@ -45,10 +51,14 @@ def iter_drawings(files, centers, layout, split=None):
             for key in keys:
                 for index, raw in enumerate(data[key]):
                     sample_id = (str(data["sample_ids"][index]) if "sample_ids" in data
-                                 else "{}:{}:{}".format(path.name, key, index))
+                                 else ("{}:{}".format(path.stem, index) if key == "x"
+                                       else "{}:{}:{}".format(path.stem, key, index)))
                     raw = np.asarray(raw)
                     if raw.ndim == 1 and raw.dtype.kind in "iu":
                         tokens = raw.astype(np.int64)
+                        # Strip storage padding only; never shorten drawing content.
+                        nonpadding = np.flatnonzero(tokens != layout["pad_token_id"])
+                        tokens = tokens[:int(nonpadding[-1]) + 1] if len(nonpadding) else tokens[:0]
                     elif raw.ndim == 2 and raw.shape[1] == 3:
                         # The released dictionary tokenizer emits motion then SEP on pen up.
                         if not np.isfinite(raw).all() or np.any((raw[:, 2] != 0) & (raw[:, 2] != 1)):

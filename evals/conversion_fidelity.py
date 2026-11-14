@@ -72,8 +72,8 @@ def compute_parity_metrics(
     -------
     dict with parity metrics and pass/fail status.
     """
-    candidate = torch.as_tensor(candidate_logits, dtype=torch.float32).detach().cpu()
-    reference = torch.as_tensor(reference_logits, dtype=torch.float32).detach().cpu()
+    candidate = torch.as_tensor(candidate_logits, dtype=torch.float64).detach().cpu()
+    reference = torch.as_tensor(reference_logits, dtype=torch.float64).detach().cpu()
 
     if candidate.shape != reference.shape:
         raise ValueError(
@@ -87,6 +87,8 @@ def compute_parity_metrics(
             f"got shape {tuple(candidate.shape)}"
         )
 
+    if not (-1 <= min_cosine <= 1 and 0 <= min_agreement <= 1):
+        raise ValueError("Parity thresholds must be finite and within their metric ranges")
     if top_k < 1:
         raise ValueError("top_k must be positive")
     position_mask = _position_mask(candidate.shape[:-1], valid_mask, lengths)
@@ -294,13 +296,14 @@ def evaluate_logits_files(
     )
     report = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "candidate_file": str(candidate_path),
-        "reference_file": str(reference_path),
+        "candidate_file": str(candidate_path.resolve()),
+        "reference_file": str(reference_path.resolve()),
         "candidate_sha256": _file_hash(candidate_path),
         "reference_sha256": _file_hash(reference_path),
         "validity_source": validity_source,
         "identity_verified": verified,
-        "evidence_kind": ("conversion_parity" if verified and
+        "evidence_kind": ("fixture_test" if verified and identity["fixture"] else
+                          "conversion_parity" if verified and
                           identity["reference_identity"]["framework"] == "tensorflow" and
                           identity["candidate_identity"]["framework"] == "pytorch" else
                           "extension_regression" if verified else "unverified_diagnostic"),
@@ -415,6 +418,7 @@ def main() -> int:
         cosine = report["metrics"]["global_cosine_similarity"]
         agreement = report["metrics"]["argmax_agreement"]
         print(f"\n[conversion_fidelity] Result: {status}")
+        print(f"  Evidence type: {report['evidence_kind']}")
         print(f"  Cosine Similarity: {cosine:.6f} (target >= {args.min_cosine})")
         print(f"  Argmax Agreement : {agreement:.6f} (target >= {args.min_agreement})")
         return 0 if status == "PASS" else 1

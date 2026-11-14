@@ -41,7 +41,7 @@ class PredictionIdentityTest(unittest.TestCase):
                 save_bundle(root / (name + ".npz"), arrays, meta, predictions=True)
             result = evaluate_logits_files(root / "c.npz", root / "r.npz")
             self.assertTrue(result["identity_verified"])
-            self.assertEqual(result["evidence_kind"], "conversion_parity")
+            self.assertEqual(result["evidence_kind"], "fixture_test")
             self.assertTrue(result["fixture"])
             self.assertIsNone(result["first_argmax_divergence"])
             np.save(root / "raw.npy", arrays["logits"][arrays["valid_mask"]])
@@ -100,3 +100,28 @@ class PredictionIdentityTest(unittest.TestCase):
         self.assertEqual(result["status"], "FAIL")
         self.assertIsNone(result["first_argmax_divergence"])
         self.assertAlmostEqual(result["metrics"]["max_log_softmax_difference"], 0)
+
+    def test_padding_invariance_nonfinite_scored_predictions_and_metadata(self):
+        from evals.prediction_bundle import validate_predictions
+        arrays, meta = fixture()
+        valid_logits = arrays["logits"][arrays["valid_mask"]].copy()
+        arrays["logits"][~arrays["valid_mask"]] = np.nan
+        validate_predictions(arrays, meta)
+        self.assertTrue(np.array_equal(valid_logits, arrays["logits"][arrays["valid_mask"]]))
+        arrays["logits"][0, 2, 0] = np.inf  # EOS is scored.
+        with self.assertRaisesRegex(ValueError, "finite"):
+            validate_predictions(arrays, meta)
+        arrays, meta = fixture()
+        arrays["predictions"][0, 0] = (int(arrays["predictions"][0, 0]) + 1) % 6
+        with self.assertRaisesRegex(ValueError, "Stored predictions"):
+            validate_predictions(arrays, meta)
+        arrays, meta = fixture()
+        meta["configuration_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "Configuration hash"):
+            validate_predictions(arrays, meta)
+
+    def test_finite_large_logits_have_finite_difference_metrics(self):
+        ref = np.array([[3e38, -3e38]], dtype=np.float32)
+        result = compute_parity_metrics(-ref, ref)
+        self.assertEqual(result["status"], "FAIL")
+        self.assertTrue(all(np.isfinite(value) for value in result["metrics"].values()))
