@@ -170,9 +170,19 @@ def restrict_loader(loader, manifest):
     if len(ids) != len(dataset):
         raise ValueError('Duplicate dataset sample IDs')
     selected = [ids[row['sample_id']] for row in manifest['samples']]
-    batch_size = loader.batch_size or getattr(loader.batch_sampler, 'max_batch_size', 1)
-    return DataLoader(Subset(dataset, selected), batch_size=batch_size,
-                      collate_fn=loader.collate_fn, num_workers=0)
+    subset = Subset(dataset, selected)
+    sampler = loader.batch_sampler
+    if loader.batch_size is None and hasattr(sampler, 'max_tokens'):
+        # A token-budget loader has no fixed batch size; keep the token cap over the frozen subset
+        # so long drawings are never collated together past the configured budget.
+        from dataloaders import TokenBudgetBatchSampler
+        lengths = dataset.lengths
+        batch_sampler = TokenBudgetBatchSampler(
+            [lengths[i] for i in selected], max_tokens=sampler.max_tokens,
+            max_batch_size=sampler.max_batch_size, shuffle=False, drop_last=False, seed=sampler.seed)
+        return DataLoader(subset, batch_sampler=batch_sampler, collate_fn=loader.collate_fn, num_workers=0)
+    batch_size = loader.batch_size or getattr(sampler, 'max_batch_size', 1)
+    return DataLoader(subset, batch_size=batch_size, collate_fn=loader.collate_fn, num_workers=0)
 
 
 def validate_comparison_manifest(comparison, manifest, *, require_images=False):
