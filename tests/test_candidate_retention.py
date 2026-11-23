@@ -5,7 +5,7 @@ import warnings
 from pathlib import Path
 from unittest.mock import patch
 import torch
-from core.candidates import retain_candidate, check_unregistered, sha256
+from core.candidates import retain_candidate, check_unregistered, read_manifest_records, sha256
 from core.callbacks import CheckpointCallback
 
 
@@ -73,6 +73,47 @@ class CandidateRetentionTest(unittest.TestCase):
         self.assertTrue(temporary.exists())
         with self.assertRaises(FileExistsError):
             self.save()
+
+    def test_torn_manifest_tail_does_not_block_resume_and_next_append_stays_clean(self):
+        first = self.save(step=1)
+        manifest = self.root / 'candidates/manifest.jsonl'
+        good = manifest.read_text()
+        second = self.save(step=2)
+        # Simulate an interrupted append: the second checkpoint was published, its record was cut short.
+        manifest.write_text(good + '{"candidate_id": "stage1/epoch-0000-ste')
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            callback = CheckpointCallback(self.root, retain_candidates=True)
+        self.assertTrue(callback.retain_candidates)
+        messages = ' '.join(str(w.message) for w in caught)
+        self.assertIn('torn final record', messages)
+        self.assertIn(str(second), messages)
+        self.assertEqual(check_unregistered(self.root), [str(second)])
+        third = self.save(step=3)
+        lines = manifest.read_text().splitlines()
+        rows = [json.loads(line) for line in lines]
+        self.assertEqual([r['global_step'] for r in rows], [1, 3])
+        self.assertEqual(rows[1]['path'], str(third))
+        self.assertTrue(manifest.read_text().endswith('\n'))
+        self.assertTrue(first.exists() and second.exists())
+
+    def test_unterminated_but_valid_final_record_is_kept_and_terminated(self):
+        self.save(step=1)
+        manifest = self.root / 'candidates/manifest.jsonl'
+        manifest.write_text(manifest.read_text().rstrip('\n'))
+        self.save(step=2)
+        self.assertEqual([r['global_step'] for r in read_manifest_records(manifest)], [1, 2])
+
+    def test_corruption_before_the_final_record_still_fails(self):
+        self.save(step=1)
+        self.save(step=2)
+        manifest = self.root / 'candidates/manifest.jsonl'
+        first, second = manifest.read_text().splitlines()
+        manifest.write_text(first[:20] + '\n' + second + '\n')
+        with self.assertRaises(ValueError):
+            read_manifest_records(manifest)
+        with self.assertRaises(ValueError):
+            CheckpointCallback(self.root, retain_candidates=True)
 
     def test_callback_retains_every_validation_with_stage_local_best(self):
         optimizer = torch.optim.Adam(self.model.parameters())

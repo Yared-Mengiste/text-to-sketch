@@ -10,10 +10,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+from core.candidates import read_manifest_records
 from evals.report_evidence import checkpoint_metadata, classify_report, wrapper_run_name
 from evals.selection_common import (
     atomic_json, build_evaluation_manifest, dictionary_identity, dictionary_layout,
-    file_sha256, freeze_manifest, inference_settings, read_json, read_jsonl,
+    file_sha256, freeze_manifest, inference_settings, read_json,
     require_same, validate_report,
 )
 
@@ -24,7 +25,7 @@ def candidates_from_sources(manifest_path=None, checkpoints=None, *, failures=No
         raise ValueError('Choose exactly one candidate source')
     if manifest_path:
         manifest_path = Path(manifest_path).resolve()
-        rows = read_jsonl(manifest_path)
+        rows = read_manifest_records(manifest_path)
     else:
         rows = [{'path': str(Path(path).resolve())} for path in checkpoints]
     if not rows:
